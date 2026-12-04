@@ -1,0 +1,104 @@
+name: Build Liberty City Patrol
+
+# Builds the SC-CL compiler (only the first time - then it is cached)
+# and compiles patrol.c into .sco files for The Lost and Damned and
+# The Ballad of Gay Tony (PS3).
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 360
+
+    env:
+      LLVM_TAG: llvmorg-14.0.5
+
+    steps:
+      - name: Get mod source
+        uses: actions/checkout@v4
+
+      - name: Find latest SC-CL version
+        id: ver
+        shell: bash
+        run: |
+          echo "sccl=$(git ls-remote https://github.com/NativeFunction/SC-CL.git HEAD | cut -f1)" >> $GITHUB_OUTPUT
+          echo "clang=$(git ls-remote https://github.com/NativeFunction/Clang-SC-CL-Edited.git HEAD | cut -f1)" >> $GITHUB_OUTPUT
+
+      - name: Restore cached compiler
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: sccl-bin
+          key: sccl-${{ env.LLVM_TAG }}-${{ steps.ver.outputs.sccl }}-${{ steps.ver.outputs.clang }}
+
+      # ---------- Build SC-CL (slow, ~1-3 hours, only when not cached) ----------
+      - name: Download LLVM + SC-CL sources
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          git config --global core.symlinks false
+          git config --global core.longpaths true
+          git clone --depth 1 --branch $LLVM_TAG https://github.com/llvm/llvm-project.git C:/llvm
+          git clone --depth 1 https://github.com/NativeFunction/Clang-SC-CL-Edited.git C:/clang-edited
+          git clone --depth 1 https://github.com/NativeFunction/SC-CL.git C:/sccl-src
+          # Replace clang with the SC-CL edited clang
+          rm -rf C:/llvm/clang
+          mkdir C:/llvm/clang
+          cp -r C:/clang-edited/. C:/llvm/clang/
+          rm -rf C:/llvm/clang/.git
+          # Add SC-CL as a clang tool
+          mkdir C:/llvm/clang-tools-extra/SC-CL
+          cp -r C:/sccl-src/. C:/llvm/clang-tools-extra/SC-CL/
+          rm -rf C:/llvm/clang-tools-extra/SC-CL/.git
+          echo "add_subdirectory(SC-CL)" >> C:/llvm/clang-tools-extra/CMakeLists.txt
+
+      - name: Configure
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: cmd
+        run: >
+          cmake -S C:\llvm\llvm -B C:\llvm\build -G "Visual Studio 17 2022" -A x64 -Thost=x64
+          -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra"
+          -DLLVM_TARGETS_TO_BUILD=X86
+          -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF
+          -DCLANG_INCLUDE_TESTS=OFF
+          -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+
+      - name: Build SC-CL
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: cmd
+        run: cmake --build C:\llvm\build --config Release --target SC-CL -- /m
+
+      - name: Package compiler
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p sccl-bin
+          cp C:/llvm/build/Release/bin/SC-CL.exe sccl-bin/
+          cp C:/sccl-src/bin/Release/*.dll sccl-bin/
+          cp -r C:/sccl-src/bin/include sccl-bin/include
+
+      # ---------- Compile the mod ----------
+      - name: Compile patrol.sco
+        shell: cmd
+        run: |
+          mkdir out\TBoGT out\TLAD
+          sccl-bin\SC-CL.exe -platform=PSX -target=GTAIV_TBOGT -O2 -name=patrol -out-dir=out\TBoGT src\patrol.c -- -I "%CD%\sccl-bin\include"
+          if errorlevel 1 exit /b 1
+          sccl-bin\SC-CL.exe -platform=PSX -target=GTAIV_TLAD -O2 -name=patrol -out-dir=out\TLAD src\patrol.c -- -I "%CD%\sccl-bin\include"
+          if errorlevel 1 exit /b 1
+          dir /s out
+
+      - name: Upload mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: LibertyCityPatrol-PS3
+          path: out
+
+      - name: Upload compiler (so you can use it on your PC too)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SC-CL-compiler-windows
+          path: sccl-bin

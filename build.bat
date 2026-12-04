@@ -13,7 +13,7 @@ if not exist sccl-bin\SC-CL.exe (
 if not exist out mkdir out
 
 echo Building patrol.csc for GTA V (PS3)...
-sccl-bin\SC-CL.exe -platform=PSX -target=GTAV -O2 -name=patrol -out-dir=out\ src\patrol.c -- -I "%CD%\sccl-bin\include"
+sccl-bin\SC-CL.exe -platform=PSX -target=GTAV -g -name=patrol -out-dir=out\ src\patrol.c -- -I "%CD%\sccl-bin\include"
 
 echo.
 echo Done. Your file is in the out folder.

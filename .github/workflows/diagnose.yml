@@ -44,7 +44,7 @@ jobs:
           foreach ($f in $files) {
             $name = $f.BaseName
             Write-Host "===== $name ====="
-            & .\sccl-bin\SC-CL.exe -platform=PSX -target=GTAV -name=$name "-out-dir=out\" $f.FullName -- -I $inc 2>&1 | Out-Host
+            & .\sccl-bin\SC-CL.exe -platform=PSX -target=GTAV "-name=$name" "-out-dir=out\" $f.FullName -- -I $inc 2>&1 | Out-Host
             $code = $LASTEXITCODE
             $made = Test-Path "out\$name.csc"
             $hex = '0x{0:X8}' -f $code

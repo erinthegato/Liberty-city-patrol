@@ -1,7 +1,7 @@
 name: Build Liberty City Patrol
 
 # Builds the SC-CL compiler (only the first time - then it is cached)
-# and compiles patrol.c into patrol.csc for GTA V on PS3.
+# and compiles patrol.c into patrol.sco for The Ballad of Gay Tony on PS3.
 
 on:
   push:
@@ -80,27 +80,27 @@ jobs:
           cp -r C:/sccl-src/bin/include sccl-bin/include
 
       # ---------- Compile the mod ----------
-      - name: Compile patrol.csc (GTA V PS3)
+      - name: Compile patrol.sco (The Ballad of Gay Tony, PS3)
         shell: cmd
         run: |
           mkdir out
           REM Trailing \ on out-dir is needed (SC-CL joins dir + name with no separator).
-          REM -g = no optimisation. -O2 crashes SC-CL (access violation) on GTA V PS3.
-          sccl-bin\SC-CL.exe -platform=PSX -target=GTAV -g -name=patrol -out-dir=out\ src\patrol.c -- -I "%CD%\sccl-bin\include"
+          REM -g = no optimisation (-O2 crashed SC-CL on the GTA V build).
+          sccl-bin\SC-CL.exe -platform=PSX -target=GTAIV_TBOGT -g -name=patrol -out-dir=out\ src\patrol.c -- -I "%CD%\sccl-bin\include"
           if not "%errorlevel%"=="0" (
             echo SC-CL failed or crashed with exit code %errorlevel%
             exit /b 1
           )
           dir out
-          if not exist out\patrol.csc (
-            echo ERROR: SC-CL did not create out\patrol.csc
+          if not exist out\patrol.sco (
+            echo ERROR: SC-CL did not create out\patrol.sco
             exit /b 1
           )
 
       - name: Upload mod
         uses: actions/upload-artifact@v4
         with:
-          name: LibertyCityPatrol-GTAV-PS3
+          name: LibertyCityPatrol-TBoGT-PS3
           path: out
           if-no-files-found: error
 

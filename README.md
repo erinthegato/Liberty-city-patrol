@@ -36,8 +36,9 @@ When you go off duty, you get back **your own clothes and every weapon you had**
 Move with **D-pad Up/Down**, press **X** to pick, press **Circle** to close.
 While a menu is open, the phone, weapon wheel and character switch are blocked.
 
-- **Off duty:** GPS to Nearest Station
-- **On duty:** Request / Respond to / End Callout, Call for Backup / Send Backup Away, Get a Patrol Car, GPS to Nearest Station, Go Off Duty
+- **Off duty:** GPS to Nearest Station, Show My Position
+- **On duty:** Request / Respond to / End Callout, Call for Backup / Send Backup Away, Get a Patrol Car, GPS to Nearest Station, Show My Position, Go Off Duty
+- **During a chase:** **Request Roadblock** (two police cars block the road ahead of a fleeing vehicle) and **Request Air Unit** (police helicopter "Eagle 1" follows the suspect)
 
 ## Callouts
 One comes in every ~45–100 seconds, or ask for one in the Police Radio. Follow the GPS route to the blip.
@@ -53,9 +54,19 @@ One comes in every ~45–100 seconds, or ask for one in the Police Radio. Follow
 
 To arrest someone, get within ~5 m on foot and press → when the prompt shows. They put their hands up and get cuffed. Suspects don't always give up the first time.
 
+### After the arrest
+The cuffed suspect **walks behind you**. Then either:
+- **Your car:** walk to your car (it needs back seats) and press → to put them in the back. Drive to the **police station** (GPS is set for you) to book them.
+- **Transport van:** press → anywhere to call a van. Wait with the suspect, and the van picks them up.
+
 ## Settings (top of `src/patrol.c`)
 - `USE_BUTTON_ICONS`: set to `0` if the help box shows `~INPUT_CONTEXT~` as text instead of a button picture.
 - Button choices, callout timings, and the station marker positions (`StationPos`).
+
+### Fixing a station marker
+Markers snap to the ground by themselves, but the spot might be a little off the door. To fix one:
+1. Open the Police Radio, choose **Show My Position**, and stand where the marker should be.
+2. Send me the **X / Y / Z** numbers at the top of the screen and the station name. Or edit that station's line in `StationPos()` yourself.
 
 ---
 
@@ -85,12 +96,16 @@ Your Buzzard loader folder already has a ready `update.rpf` with the loader insi
 4. Press **X** to start it. You should see *"Liberty City Patrol loaded"*.
 
 The loader forgets custom scripts after a restart, so you'll need to add `patrol` again each time.
-`loader/ModLoader.csa` in this repo has a permanent **"Liberty City Patrol"** entry added to the loader's MAINS menu. It only takes effect once it's assembled into a new `ModLoader.csc`, which needs the loader author's assembler tool (not included in the Buzzard folder).
+### Permanent loader menu entry (optional)
+`loader/ModLoader.csa` in this repo has a **"Liberty City Patrol"** entry added to the Buzzard loader's MAINS menu, so you won't need to type `patrol` each time. To use it, it has to be turned into `ModLoader.csc` with **EROOTIIK's "Script Assembler GTA V"**, the tool this loader was written for:
+1. Put `ModLoader.csa` and `ModLoader_Statics.c` **in the same folder**.
+2. Assemble `ModLoader.csa` with Script Assembler GTA V (PS3 / `.csc` output).
+3. Import the new `ModLoader.csc` into `script.rpf`, replacing the old one, next to `patrol.csc`.
 
 ---
 
 ## Known limits / things to test
-- Not tested on a real PS3 yet. It compiles with SC-CL, but some values are best guesses: the exact station marker positions, the backup car's driving values, and whether the button icon shows.
+- Not tested on a real PS3 yet. It compiles with SC-CL, but some values are best guesses: the exact station marker positions, the backup and van driving values, the helicopter chase, and whether the button icon shows.
 - Go **off duty before starting a story mission**.
 
 ## If something goes wrong

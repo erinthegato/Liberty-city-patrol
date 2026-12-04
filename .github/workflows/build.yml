@@ -86,7 +86,10 @@ jobs:
           mkdir out
           REM SC-CL joins out-dir + file name with no separator, so the trailing \ matters
           sccl-bin\SC-CL.exe -platform=PSX -target=GTAV -O2 -name=patrol -out-dir=out\ src\patrol.c -- -I "%CD%\sccl-bin\include"
-          if errorlevel 1 exit /b 1
+          if not "%errorlevel%"=="0" (
+            echo SC-CL failed or crashed with exit code %errorlevel%
+            exit /b 1
+          )
           dir out
           if not exist out\patrol.csc (
             echo ERROR: SC-CL did not create out\patrol.csc

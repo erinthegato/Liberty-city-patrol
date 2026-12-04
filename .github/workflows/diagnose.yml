@@ -1,0 +1,78 @@
+name: Diagnose SC-CL crash
+
+# Compiles small test scripts (tests/*.c) plus patrol.c with the cached
+# SC-CL compiler and prints the REAL exit code of each one.
+# A negative / huge exit code means SC-CL crashed on that file.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tests/**'
+      - '.github/workflows/diagnose.yml'
+
+jobs:
+  diagnose:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      LLVM_TAG: llvmorg-14.0.5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find latest SC-CL version
+        id: ver
+        shell: bash
+        run: |
+          echo "sccl=$(git ls-remote https://github.com/NativeFunction/SC-CL.git HEAD | cut -f1)" >> $GITHUB_OUTPUT
+          echo "clang=$(git ls-remote https://github.com/NativeFunction/Clang-SC-CL-Edited.git HEAD | cut -f1)" >> $GITHUB_OUTPUT
+
+      - name: Restore cached compiler
+        uses: actions/cache/restore@v4
+        with:
+          path: sccl-bin
+          key: sccl-${{ env.LLVM_TAG }}-${{ steps.ver.outputs.sccl }}-${{ steps.ver.outputs.clang }}
+          fail-on-cache-miss: true
+
+      - name: Compile each test and show exit codes
+        shell: pwsh
+        run: |
+          $inc = "$PWD\sccl-bin\include"
+          New-Item -ItemType Directory -Force out | Out-Null
+          $files = @(Get-ChildItem tests\*.c | Sort-Object Name) + @(Get-Item src\patrol.c)
+          $results = @()
+          foreach ($f in $files) {
+            $name = $f.BaseName
+            Write-Host "===== $name ====="
+            & .\sccl-bin\SC-CL.exe -platform=PSX -target=GTAV -name=$name "-out-dir=out\" $f.FullName -- -I $inc 2>&1 | Out-Host
+            $code = $LASTEXITCODE
+            $made = Test-Path "out\$name.csc"
+            $hex = '0x{0:X8}' -f $code
+            Write-Host "exit=$code ($hex) csc_written=$made"
+            $results += "{0,-18} exit={1,-12} {2}  csc={3}" -f $name, $code, $hex, $made
+          }
+          Write-Host ""
+          Write-Host "================ SUMMARY ================"
+          $results | ForEach-Object { Write-Host $_ }
+          Get-ChildItem out | Format-Table Name, Length | Out-Host
+
+      - name: patrol.c without optimisation (-g)
+        shell: pwsh
+        run: |
+          & .\sccl-bin\SC-CL.exe -platform=PSX -target=GTAV -g -name=patrol_g "-out-dir=out\" src\patrol.c -- -I "$PWD\sccl-bin\include" 2>&1 | Out-Host
+          Write-Host ("exit={0} (0x{0:X8}) csc={1}" -f $LASTEXITCODE, (Test-Path out\patrol_g.csc))
+
+      - name: patrol.c ASM only
+        shell: pwsh
+        run: |
+          & .\sccl-bin\SC-CL.exe -platform=PSX -target=GTAV -emit-asm-only -name=patrol_asm "-out-dir=out\" src\patrol.c -- -I "$PWD\sccl-bin\include" 2>&1 | Out-Host
+          Write-Host ("exit={0} (0x{0:X8})" -f $LASTEXITCODE)
+          Get-ChildItem out | Format-Table Name, Length | Out-Host
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnose-output
+          path: out
+          if-no-files-found: ignore

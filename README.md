@@ -1,115 +1,76 @@
-# Liberty City Patrol (GTA V PS3 edition)
+# Liberty City Patrol (The Ballad of Gay Tony, PS3)
 
-An LCPDFR / LSPDFR-style police mod for **GTA V on a CFW PS3** (game version 1.27).
-You play as a police officer in Los Santos and Blaine County.
+An LCPDFR-style police mod for **GTA IV: The Ballad of Gay Tony** (Episodes from Liberty City) on a **CFW PS3**.
 
-> This is an original mod. It does not contain any LCPDFR or LSPDFR code.
-> The older GTA IV: Episodes from Liberty City version is saved on the `gta-iv-eflc` branch.
+> This is an original mod. It does not contain any LCPDFR code.
+> Other versions are kept on branches: `gta-v-ps3` (GTA V) and `gta-iv-eflc` (first EFLC version).
 
-**Story mode / offline only. Don't use it online.**
+**Offline only.**
 
 ---
 
 ## Starting a shift
 
-1. Find a **police station**: the **blue badges** on your map. There are 8: Mission Row, Vespucci, Rockford Hills, Vinewood, La Mesa, Davis, Sandy Shores and Paleto Bay.
-2. Walk into the **blue marker** at the front door.
-3. Press **D-pad Right** to open the **Locker Room** and pick your uniform:
-   - LSPD Officer (male / female)
-   - Sheriff Deputy (male / female)
-   - Highway Patrol (comes with a police bike)
-   - SWAT (comes with a carbine rifle and a riot van)
+1. Find a **police station**: the **blue badges** on your map. There are 9: Middle Park East, East Holland, Fortside, Northern Gardens, Francis Airport, South Slopes, Hove Beach, Leftwood and Acter.
+2. Walk to the **blue marker** on the pavement in front of the station.
+3. Press **D-pad Right** to open the **Locker Room** and pick a uniform:
+   - LCPD Officer, LCPD Veteran Officer, LCPD Traffic Officer
+   - State Trooper (Police Patriot), NOOSE (NOOSE cruiser + M4), FIB Agent (FIB Buffalo + MP5)
    - Keep My Own Clothes
-4. You're **on duty**. A matching patrol car is parked outside.
+4. You're **on duty**, with a matching patrol car parked nearby.
 
-To **change uniform** or **go off duty**, step back into any station marker. You can also go off duty from the Police Radio.
-When you go off duty, you get back **your own clothes and every weapon you had** before your shift.
+Step back into any station marker to change uniform or go off duty. When you go off duty, you get back **your own clothes and weapons**.
 
 ## Controls
 
 | Button | What it does |
 |---|---|
 | **Hold D-pad Left** (½ second) | Opens the **Police Radio** menu |
-| **D-pad Right** | Does the action in the help box (top left), like GTA V's own "Press → to ..." prompts |
+| **D-pad Right** | Does the action shown in the help box (top left) |
 
-### Police Radio menu
-Move with **D-pad Up/Down**, press **X** to pick, press **Circle** to close.
-While a menu is open, the phone, weapon wheel and character switch are blocked.
-
+**Police Radio:** D-pad Up/Down to move, **X** to pick, **Circle** to close. Your character pauses while it's open, so the phone can't pop up.
 - **Off duty:** GPS to Nearest Station, Show My Position
 - **On duty:** Request / Respond to / End Callout, Call for Backup / Send Backup Away, Get a Patrol Car, GPS to Nearest Station, Show My Position, Go Off Duty
-- **During a chase:** **Request Roadblock** (two police cars block the road ahead of a fleeing vehicle) and **Request Air Unit** (police helicopter "Eagle 1" follows the suspect)
+- **During a chase:** Request Roadblock and Request Air Unit (police Maverick "Air One")
 
 ## Callouts
-One comes in every ~45–100 seconds, or ask for one in the Police Radio. Follow the GPS route to the blip.
+One comes in every ~45–100 seconds, or ask for one in the Police Radio.
 
 | Callout | What happens |
 |---|---|
 | **Robbery suspect** | They run. Catch up and arrest them. |
 | **Armed suspect** | They may shoot at you or run. They give up more easily when hurt. |
-| **Stolen vehicle** | Car chase. Backup joins the pursuit. When the car stops, the driver runs. |
-| **Traffic stop** (yellow blip) | Drive up behind the car and press → to pull it over. Then walk to the driver's window and press → to talk. Usually you write a ticket, but sometimes the driver floors it or has a warrant. |
-| **Street fight** | Two people fighting. The other one runs off when you arrive, so deal with the aggressor. |
-| **Shots fired** | Three armed gang members. Take cover and call backup! The call ends when all three are dealt with. |
+| **Stolen vehicle** | Car chase. Backup joins in. When the car stops, the driver runs. |
+| **Traffic stop** (yellow blip) | Drive close and press → to pull them over. Then walk to the window and press → to talk. Usually a ticket, but sometimes they flee or have a warrant. |
+| **Street fight** | The other person runs off when you arrive, so deal with the aggressor. |
+| **Shots fired** | Three armed gang members. Take cover and call backup! |
 
-To arrest someone, get within ~5 m on foot and press → when the prompt shows. They put their hands up and get cuffed. Suspects don't always give up the first time.
-
-### After the arrest
-The cuffed suspect **walks behind you**. Then either:
-- **Your car:** walk to your car (it needs back seats) and press → to put them in the back. Drive to the **police station** (GPS is set for you) to book them.
-- **Transport van:** press → anywhere to call a van. Wait with the suspect, and the van picks them up.
-
-## Settings (top of `src/patrol.c`)
-- `USE_BUTTON_ICONS`: set to `0` if the help box shows `~INPUT_CONTEXT~` as text instead of a button picture.
-- Button choices, callout timings, and the station marker positions (`StationPos`).
-
-### Fixing a station marker
-Markers snap to the ground by themselves, but the spot might be a little off the door. To fix one:
-1. Open the Police Radio, choose **Show My Position**, and stand where the marker should be.
-2. Send me the **X / Y / Z** numbers at the top of the screen and the station name. Or edit that station's line in `StationPos()` yourself.
+**Arresting:** get within ~5 m on foot and press → when the help box says so. Suspects don't always give up the first time.
+**After the arrest**, the suspect walks behind you. Either:
+- put them in the **back seat** of your car (press → next to it) and drive to a **police station** (GPS is set) to book them, or
+- press → to call a **transport van** (Stockade) to pick them up.
 
 ---
 
-## Step 1: Build the mod (get `patrol.csc`)
+## Step 1: Build the mod (get `patrol.sco`)
 
-Every push to this repo starts the **Build Liberty City Patrol** workflow in the **Actions** tab. It takes about 2 minutes (the compiler is cached).
-When it finishes, download **LibertyCityPatrol-GTAV-PS3** from the bottom of the run page. It contains `patrol.csc`.
+Every push starts the **Build Liberty City Patrol** workflow in the **Actions** tab. It takes about 2 minutes.
+Download **LibertyCityPatrol-TBoGT-PS3** from the bottom of the run page. It contains `patrol.sco`.
 
-To build on your PC instead: download **SC-CL-compiler-windows** from the same page, unzip it next to this README, rename the folder to `sccl-bin`, and double-click **`build.bat`**.
+## Step 2: Put it on the PS3
 
----
+TBoGT's scripts live in:
+`USRDIR/DLC2/DLC/common/data/cdimages/script.img`
 
-## Step 2: Put it on the PS3 (Buzzard mod loader)
+**Back up `script.img` first.** Keep it under about **3.8 MB**, or the game can get stuck on the loading screen.
 
-Your Buzzard loader folder already has a ready `update.rpf` with the loader inside. So you only need to add one file:
-
-1. **Back up** the Buzzard `update.rpf`.
-2. Open it in **Liberty V** (`How to Use\How to restore the original HUD colors\LibertyV-r47\LibertyV.exe`).
-3. Go to `ps3 > patch > levels > gta5 > script > script.rpf`.
-4. **Import `patrol.csc`**. Keep the name exactly `patrol.csc`.
-5. Save, then FTP `update.rpf` to `/dev_hdd0/game/BLES01807/USRDIR` (use your game's ID if it's different).
-
-### Starting it in game
-1. Load **story mode** and press **L3 + R3** to open the Buzzard loader.
-2. Choose **Add Custom Script**, type **`patrol`**, and confirm.
-3. On the new `patrol` entry, set the number (stack size) to **2** (= 1024). If the game freezes when the mod starts, use **5** (= 2024) instead.
-4. Press **X** to start it. You should see *"Liberty City Patrol loaded"*.
-
-The loader forgets custom scripts after a restart, so you'll need to add `patrol` again each time.
-### Permanent loader menu entry (optional)
-`loader/ModLoader.csa` in this repo has a **"Liberty City Patrol"** entry added to the Buzzard loader's MAINS menu, so you won't need to type `patrol` each time. To use it, it has to be turned into `ModLoader.csc` with **EROOTIIK's "Script Assembler GTA V"**, the tool this loader was written for:
-1. Put `ModLoader.csa` and `ModLoader_Statics.c` **in the same folder**.
-2. Assemble `ModLoader.csa` with Script Assembler GTA V (PS3 / `.csc` output).
-3. Import the new `ModLoader.csc` into `script.rpf`, replacing the old one, next to `patrol.csc`.
+**Starting the script** still needs to be set up. The game doesn't run new scripts by itself, and you don't have a mod loader yet. The plan:
+1. Copy your TBoGT `script.img` to your PC (FTP, from the path above).
+2. Send it to Claude. It gets read (not changed) to list the scripts inside, then we pick the safest way to start Liberty City Patrol: a script to replace, or a mod manager.
 
 ---
 
-## Known limits / things to test
-- Not tested on a real PS3 yet. It compiles with SC-CL, but some values are best guesses: the exact station marker positions, the backup and van driving values, the helicopter chase, and whether the button icon shows.
+## Things to test / known limits
+- Not tested on a real PS3 yet. It compiles with SC-CL for TBoGT, but some game function values are best guesses (backup and van driving, the helicopter, pulling cars over).
+- **Station markers** are placed automatically on the pavement nearest each station. If one ends up somewhere odd, use **Show My Position** at the door and send the numbers.
 - Go **off duty before starting a story mission**.
-
-## If something goes wrong
-- **The help box shows `~INPUT_CONTEXT~` as text:** set `USE_BUTTON_ICONS 0` and rebuild.
-- **A station marker is inside a wall or floating:** adjust its numbers in `StationPos()`.
-- **Game freezes when the mod starts:** use a bigger stack size in the loader (try 5).
-- **Build fails in Actions:** open the failed step's log and send me the error.

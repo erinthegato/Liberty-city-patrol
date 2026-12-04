@@ -1,3 +1,4 @@
 sccl-bin/
 out/
 *.sco
+*.csc

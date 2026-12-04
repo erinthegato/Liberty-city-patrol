@@ -1,8 +1,7 @@
 name: Build Liberty City Patrol
 
 # Builds the SC-CL compiler (only the first time - then it is cached)
-# and compiles patrol.c into .sco files for The Lost and Damned and
-# The Ballad of Gay Tony (PS3).
+# and compiles patrol.c into patrol.csc for GTA V on PS3.
 
 on:
   push:
@@ -81,20 +80,18 @@ jobs:
           cp -r C:/sccl-src/bin/include sccl-bin/include
 
       # ---------- Compile the mod ----------
-      - name: Compile patrol.sco
+      - name: Compile patrol.csc (GTA V PS3)
         shell: cmd
         run: |
-          mkdir out\TBoGT out\TLAD
-          sccl-bin\SC-CL.exe -platform=PSX -target=GTAIV_TBOGT -O2 -name=patrol -out-dir=out\TBoGT src\patrol.c -- -I "%CD%\sccl-bin\include"
+          mkdir out
+          sccl-bin\SC-CL.exe -platform=PSX -target=GTAV -O2 -name=patrol -out-dir=out src\patrol.c -- -I "%CD%\sccl-bin\include"
           if errorlevel 1 exit /b 1
-          sccl-bin\SC-CL.exe -platform=PSX -target=GTAIV_TLAD -O2 -name=patrol -out-dir=out\TLAD src\patrol.c -- -I "%CD%\sccl-bin\include"
-          if errorlevel 1 exit /b 1
-          dir /s out
+          dir out
 
       - name: Upload mod
         uses: actions/upload-artifact@v4
         with:
-          name: LibertyCityPatrol-PS3
+          name: LibertyCityPatrol-GTAV-PS3
           path: out
 
       - name: Upload compiler (so you can use it on your PC too)

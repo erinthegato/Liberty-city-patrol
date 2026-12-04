@@ -5,7 +5,9 @@
  * Compile with SC-CL (makes patrol.csc):
  *   SC-CL.exe -platform=PSX -target=GTAV -name=patrol patrol.c -- -I "path/to/SC-CL/bin/include"
  *
- * Controls:
+ * How it works:
+ *   Go to a police station (blue badge on the map), stand in the blue marker
+ *   and press D-pad Right to open the Locker Room: pick a uniform -> on duty.
  *   HOLD D-pad Left  = Police Radio menu (Up/Down move, X select, O close)
  *   D-pad Right      = the action shown in the help box (top left), GTA V style
  *
@@ -34,7 +36,13 @@
 #define KEY_ACTION      INPUT_CONTEXT            /* D-pad Right on PS3 - GTA V's own "interact" button */
 #define RADIO_HOLD_MS   500
 
-#define USE_COP_UNIFORM 1            /* 1 = become an LSPD officer on duty, 0 = keep your character */
+#define USE_BUTTON_ICONS 1           /* 1 = show the button picture in prompts, 0 = write "D-pad Right" */
+
+#if USE_BUTTON_ICONS
+#define ACTION_BTN "~INPUT_CONTEXT~"
+#else
+#define ACTION_BTN "D-pad Right"
+#endif
 
 #define CALLOUT_MIN_WAIT   45000
 #define CALLOUT_MAX_WAIT   100000
@@ -45,16 +53,26 @@
 #define PEDTYPE_COP     6
 
 /* Blip colours */
-#define BLIPCOL_RED   1
-#define BLIPCOL_BLUE  3
+#define BLIPCOL_RED     1
+#define BLIPCOL_BLUE    3
+#define BLIPCOL_YELLOW  5
+#define BLIP_SPRITE_POLICE_STATION 60
+
+#define STATION_COUNT   8
 
 /* Driving styles */
 #define DRIVE_NORMAL  786603
 #define DRIVE_RUSHED  1074528293
 
-#define CALL_FOOT     1
-#define CALL_ARMED    2
-#define CALL_PURSUIT  3
+#define CALL_FOOT     1   /* robbery suspect on foot   */
+#define CALL_ARMED    2   /* armed suspect             */
+#define CALL_PURSUIT  3   /* stolen car / pursuit      */
+#define CALL_TRAFFIC  4   /* traffic stop              */
+#define CALL_FIGHT    5   /* street fight              */
+#define CALL_SHOTS    6   /* shots fired, armed gang   */
+#define CALL_LAST     6
+
+#define MAX_EXTRA     2   /* extra suspects (shots fired) / other brawler (fight) */
 
 #define CS_NONE     0
 #define CS_OFFERED  1
@@ -92,6 +110,22 @@ bool    gBailed;
 int     gSurrenderTime;
 int     gLastArrestTry;
 int     gStoppedSince;
+int     gStopStage;      /* traffic stop: 0 driving, 1 pulling over, 2 stopped */
+Ped     gExtra[MAX_EXTRA];
+Blip    gExtraBlip[MAX_EXTRA];
+
+/* what you had before going on duty (given back when you go off duty) */
+#define MAX_SAVED_WEAPONS 64
+Hash    gSavedWeapon[MAX_SAVED_WEAPONS];
+int     gSavedAmmo[MAX_SAVED_WEAPONS];
+int     gSavedWeaponCount;
+Hash    gSavedCurrentWeapon;
+int     gSavedDrawable[12];
+int     gSavedTexture[12];
+int     gSavedPalette[12];
+int     gSavedProp[5];
+int     gSavedPropTex[5];
+bool    gHaveSavedLook;
 
 /* backup */
 int     gBackupState;
@@ -110,18 +144,34 @@ bool    gActionPressed;
 int     gRadioHoldStart;
 bool    gRadioHoldUsed;
 
-/* Police Radio menu */
-#define MENU_MAX 8
-#define MI_GO_ON_DUTY     1
-#define MI_GO_OFF_DUTY    2
-#define MI_REQUEST_CALL   3
-#define MI_RESPOND_CALL   4
-#define MI_END_CALL       5
-#define MI_CALL_BACKUP    6
-#define MI_SEND_BACKUP    7
-#define MI_PATROL_CAR     8
-#define MI_CLOSE          9
+/* stations / duty */
+Blip    gStationBlip[STATION_COUNT];
+int     gStationHere;        /* station whose marker you're standing in, or -1 */
+bool    gWearingUniform;
+int     gUniformItem;
+
+/* Menus: Police Radio (hold D-pad Left) and Locker Room (station marker) */
+#define MENU_RADIO   0
+#define MENU_LOCKER  1
+#define MENU_MAX 10
+#define MI_GO_OFF_DUTY     2
+#define MI_REQUEST_CALL    3
+#define MI_RESPOND_CALL    4
+#define MI_END_CALL        5
+#define MI_CALL_BACKUP     6
+#define MI_SEND_BACKUP     7
+#define MI_PATROL_CAR      8
+#define MI_CLOSE           9
+#define MI_GPS_STATION    10
+#define MI_UNI_LSPD_M     20
+#define MI_UNI_LSPD_F     21
+#define MI_UNI_SHERIFF_M  22
+#define MI_UNI_SHERIFF_F  23
+#define MI_UNI_HIGHWAY    24
+#define MI_UNI_SWAT       25
+#define MI_UNI_OWN        26
 bool    gMenuOpen;
+int     gMenuMode;
 int     gMenuItems[MENU_MAX];
 int     gMenuCount;
 int     gMenuSel;
@@ -242,7 +292,7 @@ void DrawDutyHud(void)
 }
 
 /* The action prompt uses GTA V's own help box (top left).
-   ~INPUT_CONTEXT~ shows the right button icon (D-pad Right on PS3). */
+   ACTION_BTN is the button icon (D-pad Right on PS3) or plain words, see SETTINGS. */
 void DrawPrompt(void)
 {
     if (gPrompt == 0)
@@ -437,6 +487,23 @@ void ScheduleNextCallout(void)
     gNextCallTime = Now() + GET_RANDOM_INT_IN_RANGE(CALLOUT_MIN_WAIT, CALLOUT_MAX_WAIT);
 }
 
+/* Make the suspect group calm again (so the NEXT suspect doesn't start hostile) */
+void ResetSuspectGroup(void)
+{
+    SET_RELATIONSHIP_BETWEEN_GROUPS(3, gSuspectGroup, GET_HASH_KEY("PLAYER"));
+    SET_RELATIONSHIP_BETWEEN_GROUPS(3, gSuspectGroup, GET_HASH_KEY("COP"));
+}
+
+void ReleaseExtras(void)
+{
+    int i;
+    for (i = 0; i < MAX_EXTRA; i++)
+    {
+        RemoveBlipSafe(&gExtraBlip[i]);
+        ReleasePed(&gExtra[i]);
+    }
+}
+
 void EndCallout(const char* message)
 {
     if (message)
@@ -444,19 +511,32 @@ void EndCallout(const char* message)
     RemoveBlipSafe(&gSuspectBlip);
     ReleasePed(&gSuspect);
     ReleaseCar(&gSuspectCar);
+    ReleaseExtras();
+    ResetSuspectGroup();
     gCallState = CS_NONE;
     ScheduleNextCallout();
 }
 
+int RandomCallType(void)
+{
+    return GET_RANDOM_INT_IN_RANGE(CALL_FOOT, CALL_LAST + 1);   /* max is exclusive */
+}
+
 void OfferCallout(void)
 {
-    gCallType = GET_RANDOM_INT_IN_RANGE(CALL_FOOT, CALL_PURSUIT + 1);  /* max is exclusive */
+    gCallType = RandomCallType();
     if (gCallType == CALL_FOOT)
         Notify("~b~Dispatch:~s~ Robbery suspect fleeing on foot nearby.");
     else if (gCallType == CALL_ARMED)
         Notify("~b~Dispatch:~s~ ~r~Armed suspect~s~ reported nearby.");
-    else
+    else if (gCallType == CALL_PURSUIT)
         Notify("~b~Dispatch:~s~ Stolen vehicle spotted nearby.");
+    else if (gCallType == CALL_TRAFFIC)
+        Notify("~b~Dispatch:~s~ Vehicle driving recklessly nearby. Make a ~y~traffic stop~s~.");
+    else if (gCallType == CALL_FIGHT)
+        Notify("~b~Dispatch:~s~ Reports of a ~r~street fight~s~ nearby.");
+    else
+        Notify("~b~Dispatch:~s~ ~r~Shots fired!~s~ Multiple armed suspects nearby.");
     gOfferTime = Now();
     gCallState = CS_OFFERED;
 }
@@ -470,6 +550,12 @@ Hash PickSuspectModel(void)
     return GET_HASH_KEY("A_M_Y_METHHEAD_01");
 }
 
+Hash PickGangModel(void)
+{
+    if (GET_RANDOM_INT_IN_RANGE(0, 2) == 0) return GET_HASH_KEY("G_M_Y_BALLASOUT_01");
+    return GET_HASH_KEY("G_M_Y_FAMCA_01");
+}
+
 Hash PickCarModel(void)
 {
     int r = GET_RANDOM_INT_IN_RANGE(0, 4);
@@ -479,10 +565,21 @@ Hash PickCarModel(void)
     return GET_HASH_KEY("EMPEROR");
 }
 
+/* settings shared by every suspect we spawn */
+void SetupSuspect(Ped p)
+{
+    SET_ENTITY_AS_MISSION_ENTITY(p, true, true);
+    SET_PED_RELATIONSHIP_GROUP_HASH(p, gSuspectGroup);
+    SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, true);
+    SET_PED_KEEP_TASK(p, true);
+    SET_PED_DROPS_WEAPONS_WHEN_DEAD(p, false);
+}
+
 void StartCallout(void)
 {
     vector3 pos;
     float h;
+    int i;
     Hash pedModel, carModel;
 
     if (!FindRoadSpot(150.0f, 300.0f, &pos, &h))
@@ -491,14 +588,17 @@ void StartCallout(void)
         return;
     }
 
-    pedModel = PickSuspectModel();
+    ResetSuspectGroup();
+
+    if (gCallType == CALL_SHOTS) pedModel = PickGangModel();
+    else                         pedModel = PickSuspectModel();
     if (!LoadModel(pedModel))
     {
         EndCallout("~b~Dispatch:~s~ Callout cancelled.");
         return;
     }
 
-    if (gCallType == CALL_PURSUIT)
+    if (gCallType == CALL_PURSUIT || gCallType == CALL_TRAFFIC)
     {
         carModel = PickCarModel();
         if (!LoadModel(carModel))
@@ -509,7 +609,8 @@ void StartCallout(void)
         }
         gSuspectCar = CREATE_VEHICLE(carModel, pos, h, false, true);
         SET_ENTITY_AS_MISSION_ENTITY(gSuspectCar, true, true);
-        SET_VEHICLE_IS_STOLEN(gSuspectCar, true);
+        if (gCallType == CALL_PURSUIT)
+            SET_VEHICLE_IS_STOLEN(gSuspectCar, true);
         gSuspect = CREATE_PED_INSIDE_VEHICLE(gSuspectCar, PEDTYPE_CIVMALE, pedModel, -1, false, true);
         SET_MODEL_AS_NO_LONGER_NEEDED(carModel);
         TASK_VEHICLE_DRIVE_WANDER(gSuspect, gSuspectCar, 15.0f, DRIVE_NORMAL);
@@ -517,19 +618,49 @@ void StartCallout(void)
     else
     {
         gSuspect = CREATE_PED(PEDTYPE_CIVMALE, pedModel, pos, h, false, true);
-        TASK_WANDER_STANDARD(gSuspect, 10.0f, 10);
         if (gCallType == CALL_ARMED)
             GIVE_WEAPON_TO_PED(gSuspect, WEAPON_PISTOL, 300, false, true);
+        if (gCallType == CALL_SHOTS)
+            GIVE_WEAPON_TO_PED(gSuspect, WEAPON_MICROSMG, 500, false, true);
+
+        /* extra people: the other brawler, or two more gang members */
+        if (gCallType == CALL_FIGHT || gCallType == CALL_SHOTS)
+        {
+            for (i = 0; i < MAX_EXTRA; i++)
+            {
+                if (gCallType == CALL_FIGHT && i > 0)
+                    break;
+                gExtra[i] = CREATE_PED(PEDTYPE_CIVMALE, pedModel,
+                                       Vector3(pos.x + 1.5f + i, pos.y + 1.0f, pos.z), h + 180.0f, false, true);
+                SET_ENTITY_AS_MISSION_ENTITY(gExtra[i], true, true);
+                SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(gExtra[i], true);
+                SET_PED_KEEP_TASK(gExtra[i], true);
+                if (gCallType == CALL_SHOTS)
+                {
+                    SetupSuspect(gExtra[i]);
+                    GIVE_WEAPON_TO_PED(gExtra[i], WEAPON_PISTOL, 300, false, true);
+                    gExtraBlip[i] = MakeBlip(gExtra[i], BLIPCOL_RED, "Suspect");
+                    SET_BLIP_SCALE(gExtraBlip[i], 0.7f);
+                }
+            }
+        }
+
+        if (gCallType == CALL_FIGHT)
+        {
+            TASK_COMBAT_PED(gSuspect, gExtra[0], 0, 16);
+            TASK_COMBAT_PED(gExtra[0], gSuspect, 0, 16);
+        }
+        else
+            TASK_WANDER_STANDARD(gSuspect, 10.0f, 10);
     }
     SET_MODEL_AS_NO_LONGER_NEEDED(pedModel);
 
-    SET_ENTITY_AS_MISSION_ENTITY(gSuspect, true, true);
-    SET_PED_RELATIONSHIP_GROUP_HASH(gSuspect, gSuspectGroup);
-    SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(gSuspect, true);
-    SET_PED_KEEP_TASK(gSuspect, true);
-    SET_PED_DROPS_WEAPONS_WHEN_DEAD(gSuspect, false);
+    SetupSuspect(gSuspect);
 
-    gSuspectBlip = MakeBlip(gSuspect, BLIPCOL_RED, "Suspect");
+    if (gCallType == CALL_TRAFFIC)
+        gSuspectBlip = MakeBlip(gSuspect, BLIPCOL_YELLOW, "Traffic Stop");
+    else
+        gSuspectBlip = MakeBlip(gSuspect, BLIPCOL_RED, "Suspect");
     SET_BLIP_ROUTE(gSuspectBlip, true);
 
     gAlerted = false;
@@ -537,10 +668,11 @@ void StartCallout(void)
     gSurrendered = false;
     gCuffed = false;
     gBailed = false;
+    gStopStage = 0;
     gStoppedSince = 0;
     gLastArrestTry = 0;
     gCallState = CS_ACTIVE;
-    Notify("Responding. The suspect is marked ~r~red~s~ on your map.");
+    Notify("Responding. Follow the GPS route on your map.");
 }
 
 void SuspectFlee(void)
@@ -549,19 +681,30 @@ void SuspectFlee(void)
     TASK_SMART_FLEE_PED(gSuspect, gPed, 500.0f, -1, false, false);
 }
 
+void MakeGroupHostile(void)
+{
+    SET_RELATIONSHIP_BETWEEN_GROUPS(5, gSuspectGroup, GET_HASH_KEY("PLAYER"));
+    SET_RELATIONSHIP_BETWEEN_GROUPS(5, gSuspectGroup, GET_HASH_KEY("COP"));
+}
+
+void PedFight(Ped p)
+{
+    SET_PED_COMBAT_ATTRIBUTES(p, 46, true);   /* always fight */
+    SET_PED_FLEE_ATTRIBUTES(p, 0, false);
+    CLEAR_PED_TASKS(p);
+    TASK_COMBAT_PED(p, gPed, 0, 16);
+}
+
 void SuspectFight(void)
 {
     gHostile = true;
-    SET_RELATIONSHIP_BETWEEN_GROUPS(5, gSuspectGroup, GET_HASH_KEY("PLAYER"));
-    SET_RELATIONSHIP_BETWEEN_GROUPS(5, gSuspectGroup, GET_HASH_KEY("COP"));
-    SET_PED_COMBAT_ATTRIBUTES(gSuspect, 46, true);   /* always fight */
-    SET_PED_FLEE_ATTRIBUTES(gSuspect, 0, false);
-    CLEAR_PED_TASKS(gSuspect);
-    TASK_COMBAT_PED(gSuspect, gPed, 0, 16);
+    MakeGroupHostile();
+    PedFight(gSuspect);
 }
 
 void AlertSuspect(void)
 {
+    int i;
     gAlerted = true;
     SET_BLIP_ROUTE(gSuspectBlip, false);
 
@@ -583,12 +726,80 @@ void AlertSuspect(void)
             Notify("The armed suspect is fleeing. Use caution.");
         }
     }
+    else if (gCallType == CALL_FIGHT)
+    {
+        /* the other brawler runs off - the aggressor is your suspect */
+        if (PedOk(gExtra[0]))
+        {
+            CLEAR_PED_TASKS(gExtra[0]);
+            TASK_SMART_FLEE_PED(gExtra[0], gSuspect, 200.0f, -1, false, false);
+        }
+        ReleaseExtras();
+        if (GET_RANDOM_INT_IN_RANGE(0, 100) < 50)
+        {
+            SuspectFight();
+            Notify("The aggressor turns on you! ~r~Subdue them~s~.");
+        }
+        else
+        {
+            SuspectFlee();
+            Notify("The aggressor is ~r~running~s~! Catch up to arrest them.");
+        }
+    }
+    else if (gCallType == CALL_SHOTS)
+    {
+        SuspectFight();
+        for (i = 0; i < MAX_EXTRA; i++)
+            if (PedOk(gExtra[i]))
+                PedFight(gExtra[i]);
+        Notify("~r~Shots fired!~s~ Take cover. Call for backup!");
+    }
     else
     {
         SET_DRIVER_ABILITY(gSuspect, 1.0f);
         SET_DRIVER_AGGRESSIVENESS(gSuspect, 1.0f);
         SuspectFlee();   /* in a car this makes them drive away */
         Notify("~r~PURSUIT IN PROGRESS!~s~ Stop the vehicle.");
+    }
+}
+
+/* The current suspect is dead or in custody. If more suspects are still
+   active (shots fired), the next one becomes the suspect. */
+void FinishSuspect(const char* doneMessage)
+{
+    int i;
+    RemoveBlipSafe(&gSuspectBlip);
+    ReleasePed(&gSuspect);
+
+    for (i = 0; i < MAX_EXTRA; i++)
+    {
+        if (PedOk(gExtra[i]) && DistToEntity(gExtra[i]) < 250.0f)
+        {
+            gSuspect = gExtra[i];
+            gExtra[i] = 0;
+            RemoveBlipSafe(&gExtraBlip[i]);
+            gSuspectBlip = MakeBlip(gSuspect, BLIPCOL_RED, "Suspect");
+            gSurrendered = false;
+            gCuffed = false;
+            gLastArrestTry = 0;
+            Notify("One suspect dealt with. ~r~More suspects are still active!~s~");
+            return;
+        }
+    }
+    EndCallout(doneMessage);
+}
+
+/* remove blips from extra suspects who are down */
+void UpdateExtras(void)
+{
+    int i;
+    for (i = 0; i < MAX_EXTRA; i++)
+    {
+        if (DOES_ENTITY_EXIST(gExtra[i]) && !PedOk(gExtra[i]))
+        {
+            RemoveBlipSafe(&gExtraBlip[i]);
+            ReleasePed(&gExtra[i]);
+        }
     }
 }
 
@@ -600,6 +811,8 @@ void TryArrest(void)
 
     if (gCallType == CALL_FOOT) chance = 60;
     else if (gCallType == CALL_ARMED) chance = 35;
+    else if (gCallType == CALL_FIGHT) chance = 55;
+    else if (gCallType == CALL_SHOTS) chance = 25;
     else chance = 50;
 
     /* a hurt suspect almost always gives up */
@@ -610,7 +823,6 @@ void TryArrest(void)
     {
         CLEAR_PED_TASKS_IMMEDIATELY(gSuspect);
         REMOVE_ALL_PED_WEAPONS(gSuspect, true);
-        SET_RELATIONSHIP_BETWEEN_GROUPS(3, gSuspectGroup, GET_HASH_KEY("PLAYER"));
         TASK_HANDS_UP(gSuspect, -1, gPed, -1, false);
         gSurrendered = true;
         gSurrenderTime = Now();
@@ -619,10 +831,95 @@ void TryArrest(void)
     else
     {
         Notify("The suspect ~r~refuses to comply~s~!");
-        if (gCallType == CALL_ARMED && GET_RANDOM_INT_IN_RANGE(0, 100) < 50)
+        if ((gCallType == CALL_ARMED || gCallType == CALL_SHOTS || gCallType == CALL_FIGHT) && GET_RANDOM_INT_IN_RANGE(0, 100) < 50)
             SuspectFight();
         else
             SuspectFlee();
+    }
+}
+
+/* Traffic stop: pull the car over, then talk to the driver */
+void UpdateTrafficStop(float dist)
+{
+    int r;
+
+    if (!DOES_ENTITY_EXIST(gSuspectCar) || IS_ENTITY_DEAD(gSuspectCar))
+    {
+        /* car wrecked: treat it like a pursuit (driver will bail out) */
+        gCallType = CALL_PURSUIT;
+        gAlerted = true;
+        return;
+    }
+
+    if (gStopStage == 0)
+    {
+        if (dist < 35.0f && IS_PED_IN_ANY_VEHICLE(gPed, false))
+        {
+            gPrompt = "Press " ACTION_BTN " to pull the vehicle over.";
+            if (gActionPressed)
+            {
+                SET_BLIP_ROUTE(gSuspectBlip, false);
+                if (GET_RANDOM_INT_IN_RANGE(0, 100) < 20)
+                {
+                    gCallType = CALL_PURSUIT;
+                    AlertSuspect();
+                    Notify("The driver ~r~won't stop~s~!");
+                }
+                else
+                {
+                    TASK_VEHICLE_TEMP_ACTION(gSuspect, gSuspectCar, 6, 120000);
+                    SET_VEHICLE_INDICATOR_LIGHTS(gSuspectCar, 0, true);
+                    SET_VEHICLE_INDICATOR_LIGHTS(gSuspectCar, 1, true);
+                    gStopStage = 1;
+                    Notify("The driver is pulling over...");
+                }
+            }
+        }
+        return;
+    }
+
+    if (gStopStage == 1)
+    {
+        if (GET_ENTITY_SPEED(gSuspectCar) < 1.0f)
+        {
+            gStopStage = 2;
+            Notify("The vehicle has stopped. Walk up to the driver's window.");
+        }
+        return;
+    }
+
+    /* gStopStage == 2: stopped, waiting for you */
+    if (dist < 4.0f && IS_PED_ON_FOOT(gPed))
+    {
+        gPrompt = "Press " ACTION_BTN " to talk to the driver.";
+        if (gActionPressed)
+        {
+            SET_VEHICLE_INDICATOR_LIGHTS(gSuspectCar, 0, false);
+            SET_VEHICLE_INDICATOR_LIGHTS(gSuspectCar, 1, false);
+            r = GET_RANDOM_INT_IN_RANGE(0, 100);
+            if (r < 65)
+            {
+                Notify("\"Sorry officer, I didn't see the sign.\" You issue a ~g~ticket~s~.");
+                CLEAR_PED_TASKS(gSuspect);
+                TASK_VEHICLE_DRIVE_WANDER(gSuspect, gSuspectCar, 12.0f, DRIVE_NORMAL);
+                EndCallout("Traffic stop complete. Code 4.");
+            }
+            else if (r < 85)
+            {
+                gCallType = CALL_PURSUIT;
+                CLEAR_PED_TASKS(gSuspect);
+                AlertSuspect();
+                Notify("The driver ~r~floors it~s~!");
+            }
+            else
+            {
+                Notify("~b~Dispatch:~s~ The driver has an ~r~outstanding warrant~s~!");
+                gCallType = CALL_PURSUIT;   /* the pursuit code makes them bail out and run */
+                gAlerted = true;
+                CLEAR_PED_TASKS(gSuspect);
+                TASK_LEAVE_VEHICLE(gSuspect, gSuspectCar, 256);
+            }
+        }
     }
 }
 
@@ -640,7 +937,7 @@ void UpdateCallouts(void)
 
     if (gCallState == CS_OFFERED)
     {
-        gPrompt = "Press ~INPUT_CONTEXT~ to respond to the callout.";
+        gPrompt = "Press " ACTION_BTN " to respond to the callout.";
         if (gActionPressed)
             StartCallout();
         else if (Now() - gOfferTime > OFFER_TIMEOUT)
@@ -653,6 +950,8 @@ void UpdateCallouts(void)
     }
 
     /* ---- CS_ACTIVE ---- */
+    UpdateExtras();
+
     if (!DOES_ENTITY_EXIST(gSuspect))
     {
         EndCallout("~b~Dispatch:~s~ Callout closed.");
@@ -660,7 +959,7 @@ void UpdateCallouts(void)
     }
     if (IS_ENTITY_DEAD(gSuspect) || IS_PED_FATALLY_INJURED(gSuspect))
     {
-        EndCallout("Suspect is down. ~g~Callout complete.~s~ Code 4.");
+        FinishSuspect("Suspect is down. ~g~Callout complete.~s~ Code 4.");
         return;
     }
 
@@ -678,8 +977,14 @@ void UpdateCallouts(void)
         if (Now() - gSurrenderTime > 6000)
         {
             DELETE_PED(&gSuspect);
-            EndCallout("Suspect ~g~in custody~s~ and transported. Good work, officer!");
+            FinishSuspect("Suspect ~g~in custody~s~ and transported. Good work, officer!");
         }
+        return;
+    }
+
+    if (gCallType == CALL_TRAFFIC)
+    {
+        UpdateTrafficStop(dist);
         return;
     }
 
@@ -691,7 +996,9 @@ void UpdateCallouts(void)
 
     if (!gAlerted)
     {
-        alertRange = (gCallType == CALL_PURSUIT) ? 70.0f : 40.0f;
+        if (gCallType == CALL_PURSUIT)     alertRange = 70.0f;
+        else if (gCallType == CALL_SHOTS)  alertRange = 60.0f;
+        else                               alertRange = 40.0f;
         if (dist < alertRange)
             AlertSuspect();
         return;
@@ -726,7 +1033,7 @@ void UpdateCallouts(void)
     /* arrest when close and on foot */
     if (dist < 5.0f && !IS_PED_IN_ANY_VEHICLE(gSuspect, false) && IS_PED_ON_FOOT(gPed))
     {
-        gPrompt = "Press ~INPUT_CONTEXT~ to arrest the suspect.";
+        gPrompt = "Press " ACTION_BTN " to arrest the suspect.";
         if (gActionPressed && Now() - gLastArrestTry > 1500)
             TryArrest();
     }
@@ -736,13 +1043,34 @@ void UpdateCallouts(void)
 /*  DUTY                                                                 */
 /* ===================================================================== */
 
-void SpawnCruiser(void)
+/* Uniforms you can pick in the locker room (0 = keep your own clothes) */
+Hash UniformModel(int item)
+{
+    if (item == MI_UNI_LSPD_M)    return GET_HASH_KEY("S_M_Y_COP_01");
+    if (item == MI_UNI_LSPD_F)    return GET_HASH_KEY("S_F_Y_COP_01");
+    if (item == MI_UNI_SHERIFF_M) return GET_HASH_KEY("S_M_Y_SHERIFF_01");
+    if (item == MI_UNI_SHERIFF_F) return GET_HASH_KEY("S_F_Y_SHERIFF_01");
+    if (item == MI_UNI_HIGHWAY)   return GET_HASH_KEY("S_M_Y_HWAYCOP_01");
+    if (item == MI_UNI_SWAT)      return GET_HASH_KEY("S_M_Y_SWAT_01");
+    return 0;
+}
+
+/* The patrol car that goes with each uniform */
+Hash CruiserModel(void)
+{
+    if (gUniformItem == MI_UNI_SHERIFF_M || gUniformItem == MI_UNI_SHERIFF_F) return GET_HASH_KEY("SHERIFF2");
+    if (gUniformItem == MI_UNI_HIGHWAY) return GET_HASH_KEY("POLICEB");
+    if (gUniformItem == MI_UNI_SWAT)    return GET_HASH_KEY("RIOT");
+    return GET_HASH_KEY("POLICE3");
+}
+
+void SpawnCruiserNear(vector3 where)
 {
     vector3 pos;
     float h;
-    Hash model = GET_HASH_KEY("POLICE3");
+    Hash model = CruiserModel();
 
-    if (!GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(PlayerPos(), &pos, &h, 1, 3.0f, 0))
+    if (!GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(where, &pos, &h, 1, 3.0f, 0))
         return;
     if (!LoadModel(model))
         return;
@@ -752,62 +1080,193 @@ void SpawnCruiser(void)
     SET_MODEL_AS_NO_LONGER_NEEDED(model);
 }
 
-void GoOnDuty(void)
+void SpawnCruiser(void)
 {
-    if (!IS_PED_ON_FOOT(gPed))
+    SpawnCruiserNear(PlayerPos());
+}
+
+/* ---- remember what you had before duty, give it back afterwards ---- */
+
+void SaveOneWeapon(const char* name)
+{
+    Hash w = GET_HASH_KEY(name);
+    if (gSavedWeaponCount < MAX_SAVED_WEAPONS && HAS_PED_GOT_WEAPON(gPed, w, false))
     {
-        Notify("Get out of your vehicle to go on duty.");
+        gSavedWeapon[gSavedWeaponCount] = w;
+        gSavedAmmo[gSavedWeaponCount] = GET_AMMO_IN_PED_WEAPON(gPed, w);
+        gSavedWeaponCount++;
+    }
+}
+
+int PropSlot(int i)
+{
+    if (i == 3) return 6;   /* watch    */
+    if (i == 4) return 7;   /* bracelet */
+    return i;               /* 0 hat, 1 glasses, 2 ears */
+}
+
+void SaveLoadout(void)
+{
+    int i;
+    gSavedWeaponCount = 0;
+    gSavedCurrentWeapon = GET_SELECTED_PED_WEAPON(gPed);
+
+    SaveOneWeapon("WEAPON_KNIFE");          SaveOneWeapon("WEAPON_NIGHTSTICK");
+    SaveOneWeapon("WEAPON_HAMMER");         SaveOneWeapon("WEAPON_BAT");
+    SaveOneWeapon("WEAPON_GOLFCLUB");       SaveOneWeapon("WEAPON_CROWBAR");
+    SaveOneWeapon("WEAPON_BOTTLE");         SaveOneWeapon("WEAPON_DAGGER");
+    SaveOneWeapon("WEAPON_PISTOL");         SaveOneWeapon("WEAPON_COMBATPISTOL");
+    SaveOneWeapon("WEAPON_APPISTOL");       SaveOneWeapon("WEAPON_PISTOL50");
+    SaveOneWeapon("WEAPON_SNSPISTOL");      SaveOneWeapon("WEAPON_HEAVYPISTOL");
+    SaveOneWeapon("WEAPON_VINTAGEPISTOL");  SaveOneWeapon("WEAPON_STUNGUN");
+    SaveOneWeapon("WEAPON_FLAREGUN");       SaveOneWeapon("WEAPON_MICROSMG");
+    SaveOneWeapon("WEAPON_SMG");            SaveOneWeapon("WEAPON_ASSAULTSMG");
+    SaveOneWeapon("WEAPON_GUSENBERG");      SaveOneWeapon("WEAPON_ASSAULTRIFLE");
+    SaveOneWeapon("WEAPON_CARBINERIFLE");   SaveOneWeapon("WEAPON_ADVANCEDRIFLE");
+    SaveOneWeapon("WEAPON_SPECIALCARBINE"); SaveOneWeapon("WEAPON_BULLPUPRIFLE");
+    SaveOneWeapon("WEAPON_MG");             SaveOneWeapon("WEAPON_COMBATMG");
+    SaveOneWeapon("WEAPON_PUMPSHOTGUN");    SaveOneWeapon("WEAPON_SAWNOFFSHOTGUN");
+    SaveOneWeapon("WEAPON_ASSAULTSHOTGUN"); SaveOneWeapon("WEAPON_BULLPUPSHOTGUN");
+    SaveOneWeapon("WEAPON_HEAVYSHOTGUN");   SaveOneWeapon("WEAPON_MUSKET");
+    SaveOneWeapon("WEAPON_SNIPERRIFLE");    SaveOneWeapon("WEAPON_HEAVYSNIPER");
+    SaveOneWeapon("WEAPON_MARKSMANRIFLE");  SaveOneWeapon("WEAPON_GRENADELAUNCHER");
+    SaveOneWeapon("WEAPON_RPG");            SaveOneWeapon("WEAPON_HOMINGLAUNCHER");
+    SaveOneWeapon("WEAPON_MINIGUN");        SaveOneWeapon("WEAPON_FIREWORK");
+    SaveOneWeapon("WEAPON_GRENADE");        SaveOneWeapon("WEAPON_STICKYBOMB");
+    SaveOneWeapon("WEAPON_PROXMINE");       SaveOneWeapon("WEAPON_SMOKEGRENADE");
+    SaveOneWeapon("WEAPON_BZGAS");          SaveOneWeapon("WEAPON_MOLOTOV");
+    SaveOneWeapon("WEAPON_FIREEXTINGUISHER"); SaveOneWeapon("WEAPON_PETROLCAN");
+    SaveOneWeapon("WEAPON_FLARE");          SaveOneWeapon("WEAPON_SNOWBALL");
+    SaveOneWeapon("WEAPON_BALL");           SaveOneWeapon("GADGET_PARACHUTE");
+
+    /* clothes (only needed when we swap to the cop model) */
+    for (i = 0; i < 12; i++)
+    {
+        gSavedDrawable[i] = GET_PED_DRAWABLE_VARIATION(gPed, i);
+        gSavedTexture[i]  = GET_PED_TEXTURE_VARIATION(gPed, i);
+        gSavedPalette[i]  = GET_PED_PALETTE_VARIATION(gPed, i);
+    }
+    for (i = 0; i < 5; i++)
+    {
+        gSavedProp[i]    = GET_PED_PROP_INDEX(gPed, PropSlot(i));
+        gSavedPropTex[i] = GET_PED_PROP_TEXTURE_INDEX(gPed, PropSlot(i));
+    }
+    gHaveSavedLook = true;
+}
+
+void RestoreClothes(void)
+{
+    int i;
+    if (!gHaveSavedLook)
         return;
-    }
-
-#if USE_COP_UNIFORM
+    for (i = 0; i < 12; i++)
+        SET_PED_COMPONENT_VARIATION(gPed, i, gSavedDrawable[i], gSavedTexture[i], gSavedPalette[i]);
+    for (i = 0; i < 5; i++)
     {
-        Hash copModel = GET_HASH_KEY("S_M_Y_COP_01");
-        if (LoadModel(copModel))
-        {
-            gOldModel = GET_ENTITY_MODEL(gPed);
-            SET_PLAYER_MODEL(gPlayer, copModel);
-            gPed = PLAYER_PED_ID();          /* the player ped changes after a model swap */
-            SET_PED_DEFAULT_COMPONENT_VARIATION(gPed);
-            SET_MODEL_AS_NO_LONGER_NEEDED(copModel);
-        }
+        if (gSavedProp[i] == -1)
+            CLEAR_PED_PROP(gPed, PropSlot(i));
+        else
+            SET_PED_PROP_INDEX(gPed, PropSlot(i), gSavedProp[i], gSavedPropTex[i], true);
     }
-#endif
+}
 
+void RestoreWeapons(void)
+{
+    int i;
+    REMOVE_ALL_PED_WEAPONS(gPed, true);   /* hand back the police kit */
+    for (i = 0; i < gSavedWeaponCount; i++)
+        GIVE_WEAPON_TO_PED(gPed, gSavedWeapon[i], gSavedAmmo[i], false, false);
+    if (gSavedCurrentWeapon != 0)
+        SET_CURRENT_PED_WEAPON(gPed, gSavedCurrentWeapon, true);
+}
+
+void WearModel(Hash model)
+{
+    if (!LoadModel(model))
+        return;
+    SET_PLAYER_MODEL(gPlayer, model);
+    gPed = PLAYER_PED_ID();               /* the player ped changes after a model swap */
+    SET_PED_DEFAULT_COMPONENT_VARIATION(gPed);
+    SET_MODEL_AS_NO_LONGER_NEEDED(model);
+}
+
+void GiveCopKit(void)
+{
     GIVE_WEAPON_TO_PED(gPed, WEAPON_NIGHTSTICK, 1, false, false);
     GIVE_WEAPON_TO_PED(gPed, WEAPON_STUNGUN, 100, false, false);
     GIVE_WEAPON_TO_PED(gPed, WEAPON_PUMPSHOTGUN, 60, false, false);
+    if (gUniformItem == MI_UNI_SWAT)
+        GIVE_WEAPON_TO_PED(gPed, WEAPON_CARBINERIFLE, 300, false, false);
     GIVE_WEAPON_TO_PED(gPed, WEAPON_PISTOL, 250, false, true);
     SET_PED_ARMOUR(gPed, 100);
+}
+
+/* Change into the chosen uniform (or back into your own clothes) */
+void PutOnUniform(int item)
+{
+    Hash model = UniformModel(item);
+    gUniformItem = item;
+
+    if (model != 0)
+    {
+        WearModel(model);
+        gWearingUniform = true;
+    }
+    else if (gWearingUniform)
+    {
+        WearModel(gOldModel);
+        RestoreClothes();
+        gWearingUniform = false;
+    }
+    GiveCopKit();   /* a model swap removes weapons, so always re-issue the kit */
+}
+
+void GoOnDuty(int uniformItem)
+{
+    SaveLoadout();
+    gOldModel = GET_ENTITY_MODEL(gPed);
+    gWearingUniform = false;
+
+    PutOnUniform(uniformItem);
 
     CLEAR_PLAYER_WANTED_LEVEL(gPlayer);
     SET_MAX_WANTED_LEVEL(0);
     SET_POLICE_IGNORE_PLAYER(gPlayer, true);
 
-    SpawnCruiser();
+    ReleaseCar(&gCruiser);
+    SpawnCruiserNear(PlayerPos());
 
     gOnDuty = true;
     gCallState = CS_NONE;
     gNextCallTime = Now() + 20000;
-    Notify("You are now ~b~ON DUTY~s~. Hold D-pad Left for the Police Radio.");
+    Notify("You are now ~b~ON DUTY~s~. Your patrol car is parked outside. Hold D-pad Left for the Police Radio.");
+}
+
+void ChangeUniform(int uniformItem)
+{
+    PutOnUniform(uniformItem);
+    Notify("Uniform changed.");
 }
 
 void GoOffDuty(void)
 {
+    if (!IS_PED_ON_FOOT(gPed))
+    {
+        Notify("Get out of your vehicle to go off duty.");
+        return;
+    }
     if (gCallState != CS_NONE)
         EndCallout(0);
     DismissBackup();
     ReleaseCar(&gCruiser);
 
-#if USE_COP_UNIFORM
-    if (gOldModel != 0 && IS_PED_ON_FOOT(gPed) && LoadModel(gOldModel))
+    if (gWearingUniform)
     {
-        SET_PLAYER_MODEL(gPlayer, gOldModel);
-        gPed = PLAYER_PED_ID();
-        SET_PED_DEFAULT_COMPONENT_VARIATION(gPed);
-        SET_MODEL_AS_NO_LONGER_NEEDED(gOldModel);
+        WearModel(gOldModel);
+        RestoreClothes();
+        gWearingUniform = false;
     }
-#endif
+    RestoreWeapons();
 
     SET_MAX_WANTED_LEVEL(5);
     SET_POLICE_IGNORE_PLAYER(gPlayer, false);
@@ -816,20 +1275,32 @@ void GoOffDuty(void)
 }
 
 /* ===================================================================== */
-/*  POLICE RADIO MENU                                                    */
+/*  MENUS (Police Radio + Locker Room)                                   */
 /* ===================================================================== */
 
 const char* MenuLabel(int item)
 {
-    if (item == MI_GO_ON_DUTY)   return "Go On Duty";
-    if (item == MI_GO_OFF_DUTY)  return "Go Off Duty";
-    if (item == MI_REQUEST_CALL) return "Request Callout";
-    if (item == MI_RESPOND_CALL) return "Respond to Callout";
-    if (item == MI_END_CALL)     return "End Current Callout";
-    if (item == MI_CALL_BACKUP)  return "Call for Backup";
-    if (item == MI_SEND_BACKUP)  return "Send Backup Away";
-    if (item == MI_PATROL_CAR)   return "Get a Patrol Car";
+    if (item == MI_GO_OFF_DUTY)   return "Go Off Duty";
+    if (item == MI_REQUEST_CALL)  return "Request Callout";
+    if (item == MI_RESPOND_CALL)  return "Respond to Callout";
+    if (item == MI_END_CALL)      return "End Current Callout";
+    if (item == MI_CALL_BACKUP)   return "Call for Backup";
+    if (item == MI_SEND_BACKUP)   return "Send Backup Away";
+    if (item == MI_PATROL_CAR)    return "Get a Patrol Car";
+    if (item == MI_GPS_STATION)   return "GPS to Nearest Station";
+    if (item == MI_UNI_LSPD_M)    return "LSPD Officer (Male)";
+    if (item == MI_UNI_LSPD_F)    return "LSPD Officer (Female)";
+    if (item == MI_UNI_SHERIFF_M) return "Sheriff Deputy (Male)";
+    if (item == MI_UNI_SHERIFF_F) return "Sheriff Deputy (Female)";
+    if (item == MI_UNI_HIGHWAY)   return "Highway Patrol";
+    if (item == MI_UNI_SWAT)      return "SWAT";
+    if (item == MI_UNI_OWN)       return "Keep My Own Clothes";
     return "Close";
+}
+
+bool IsUniformItem(int item)
+{
+    return item >= MI_UNI_LSPD_M && item <= MI_UNI_OWN;
 }
 
 void AddMenuItem(int item)
@@ -844,8 +1315,25 @@ void AddMenuItem(int item)
 void BuildMenu(void)
 {
     gMenuCount = 0;
-    if (!gOnDuty)
-        AddMenuItem(MI_GO_ON_DUTY);
+
+    if (gMenuMode == MENU_LOCKER)
+    {
+        AddMenuItem(MI_UNI_LSPD_M);
+        AddMenuItem(MI_UNI_LSPD_F);
+        AddMenuItem(MI_UNI_SHERIFF_M);
+        AddMenuItem(MI_UNI_SHERIFF_F);
+        AddMenuItem(MI_UNI_HIGHWAY);
+        AddMenuItem(MI_UNI_SWAT);
+        AddMenuItem(MI_UNI_OWN);
+        if (gOnDuty)
+            AddMenuItem(MI_GO_OFF_DUTY);
+        AddMenuItem(MI_CLOSE);
+    }
+    else if (!gOnDuty)
+    {
+        AddMenuItem(MI_GPS_STATION);
+        AddMenuItem(MI_CLOSE);
+    }
     else
     {
         if (gCallState == CS_OFFERED)     AddMenuItem(MI_RESPOND_CALL);
@@ -856,15 +1344,17 @@ void BuildMenu(void)
         else                         AddMenuItem(MI_SEND_BACKUP);
 
         AddMenuItem(MI_PATROL_CAR);
+        AddMenuItem(MI_GPS_STATION);
         AddMenuItem(MI_GO_OFF_DUTY);
+        AddMenuItem(MI_CLOSE);
     }
-    AddMenuItem(MI_CLOSE);
     if (gMenuSel >= gMenuCount)
         gMenuSel = 0;
 }
 
-void OpenMenu(void)
+void OpenMenu(int mode)
 {
+    gMenuMode = mode;
     gMenuSel = 0;
     BuildMenu();
     gMenuOpen = true;
@@ -900,21 +1390,118 @@ void BlockGameControls(void)
     DISABLE_CONTROL_ACTION(2, INPUT_FRONTEND_CANCEL, true);
 }
 
+/* ===================================================================== */
+/*  POLICE STATIONS                                                      */
+/* ===================================================================== */
+
+/* Locker-room markers outside each station's front door.
+   If a marker is in a slightly odd spot, change the numbers here. */
+vector3 StationPos(int i)
+{
+    if (i == 0) return Vector3(  434.0f,  -982.0f, 30.7f);   /* Mission Row PD        */
+    if (i == 1) return Vector3(-1108.4f,  -845.2f, 19.3f);   /* Vespucci PD           */
+    if (i == 2) return Vector3( -561.5f,  -131.9f, 38.4f);   /* Rockford Hills PD     */
+    if (i == 3) return Vector3(  638.9f,     1.8f, 82.8f);   /* Vinewood PD           */
+    if (i == 4) return Vector3(  826.8f, -1290.0f, 28.2f);   /* La Mesa PD            */
+    if (i == 5) return Vector3(  360.6f, -1584.6f, 29.3f);   /* Davis Sheriff         */
+    if (i == 6) return Vector3( 1853.2f,  3686.6f, 34.3f);   /* Sandy Shores Sheriff  */
+    return Vector3(-448.5f, 6008.5f, 31.7f);                 /* Paleto Bay Sheriff    */
+}
+
+void CreateStationBlips(void)
+{
+    int i;
+    for (i = 0; i < STATION_COUNT; i++)
+    {
+        gStationBlip[i] = ADD_BLIP_FOR_COORD(StationPos(i));
+        SET_BLIP_SPRITE(gStationBlip[i], BLIP_SPRITE_POLICE_STATION);
+        SET_BLIP_COLOUR(gStationBlip[i], BLIPCOL_BLUE);
+        SET_BLIP_AS_SHORT_RANGE(gStationBlip[i], true);
+        BEGIN_TEXT_COMMAND_SET_BLIP_NAME("STRING");
+        ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME("Police Station");
+        END_TEXT_COMMAND_SET_BLIP_NAME(gStationBlip[i]);
+    }
+}
+
+int NearestStation(void)
+{
+    int i, best = 0;
+    float d, bestD = 999999.0f;
+    vector3 p = PlayerPos();
+    for (i = 0; i < STATION_COUNT; i++)
+    {
+        d = VDIST(p, StationPos(i));
+        if (d < bestD)
+        {
+            bestD = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void SetGpsToNearestStation(void)
+{
+    vector3 s = StationPos(NearestStation());
+    SET_NEW_WAYPOINT(Vector2(s.x, s.y));
+    Notify("GPS set to the nearest ~b~police station~s~.");
+}
+
+/* Draw the marker at nearby stations and show the prompt when you stand in it */
+void UpdateStations(void)
+{
+    int i;
+    float d;
+    vector3 s;
+    vector3 p = PlayerPos();
+
+    gStationHere = -1;
+    for (i = 0; i < STATION_COUNT; i++)
+    {
+        s = StationPos(i);
+        d = VDIST(p, s);
+        if (d < 80.0f)
+        {
+            DRAW_MARKER(1, Vector3(s.x, s.y, s.z - 1.0f), Vector3(0.0f, 0.0f, 0.0f), Vector3(0.0f, 0.0f, 0.0f),
+                        Vector3(1.2f, 1.2f, 0.8f), RGBA(90, 160, 255, 150), false, false, 2, false, 0, 0, false);
+            if (d < 1.5f && IS_PED_ON_FOOT(gPed))
+                gStationHere = i;
+        }
+    }
+
+    if (gStationHere >= 0 && !gMenuOpen)
+    {
+        if (gOnDuty) gPrompt = "Press " ACTION_BTN " to open the locker room (change uniform or go off duty).";
+        else         gPrompt = "Press " ACTION_BTN " to open the locker room and go on duty.";
+        if (gActionPressed)
+        {
+            gActionPressed = false;   /* don't let anything else use this press */
+            OpenMenu(MENU_LOCKER);
+        }
+    }
+}
+
 void RequestCallout(void)
 {
-    gCallType = GET_RANDOM_INT_IN_RANGE(CALL_FOOT, CALL_PURSUIT + 1);
+    gCallType = RandomCallType();
     StartCallout();
 }
 
 void RunMenuItem(int item)
 {
     CloseMenu();
-    if (item == MI_GO_ON_DUTY)        GoOnDuty();
+
+    if (IsUniformItem(item))
+    {
+        if (gOnDuty) ChangeUniform(item);
+        else         GoOnDuty(item);
+    }
     else if (item == MI_GO_OFF_DUTY)  GoOffDuty();
     else if (item == MI_REQUEST_CALL) RequestCallout();
     else if (item == MI_RESPOND_CALL) StartCallout();
     else if (item == MI_END_CALL)     EndCallout("~b~Dispatch:~s~ Callout cancelled. Back on patrol.");
     else if (item == MI_CALL_BACKUP)  CallBackup();
+    else if (item == MI_GPS_STATION)  SetGpsToNearestStation();
     else if (item == MI_SEND_BACKUP)
     {
         DismissBackup();
@@ -939,11 +1526,14 @@ void DrawMenu(void)
     float x = 0.16f;
     float top = 0.22f;
     float rowH = 0.04f;
-    float w = 0.22f;
+    float w = 0.24f;
 
     /* title */
     DRAW_RECT(Vector2(x, top - rowH), Size(w, rowH), RGBA(20, 50, 120, 230));
-    DrawText("POLICE RADIO", x, top - rowH - 0.016f, 0.45f, true, RGBA(255, 255, 255, 255));
+    if (gMenuMode == MENU_LOCKER)
+        DrawText("LOCKER ROOM", x, top - rowH - 0.016f, 0.45f, true, RGBA(255, 255, 255, 255));
+    else
+        DrawText("POLICE RADIO", x, top - rowH - 0.016f, 0.45f, true, RGBA(255, 255, 255, 255));
 
     for (i = 0; i < gMenuCount; i++)
     {
@@ -967,6 +1557,13 @@ void UpdateMenu(void)
 {
     BlockGameControls();
     BuildMenu();
+
+    /* walked out of the locker marker -> close the locker menu */
+    if (gMenuMode == MENU_LOCKER && gStationHere < 0)
+    {
+        CloseMenu();
+        return;
+    }
 
     if (IS_DISABLED_CONTROL_JUST_PRESSED(2, KEY_MENU_DOWN))
     {
@@ -993,7 +1590,7 @@ void UpdateMenu(void)
     DrawMenu();
 }
 
-/* Hold KEY_RADIO to open/close the menu (a quick tap does nothing) */
+/* Hold KEY_RADIO to open/close the Police Radio (a quick tap does nothing) */
 void CheckRadioButton(void)
 {
     if (IS_DISABLED_CONTROL_PRESSED(2, KEY_RADIO))
@@ -1004,7 +1601,7 @@ void CheckRadioButton(void)
         {
             gRadioHoldUsed = true;
             if (gMenuOpen) CloseMenu();
-            else OpenMenu();
+            else OpenMenu(MENU_RADIO);
         }
     }
     else
@@ -1024,11 +1621,13 @@ void main(void)
     gMenuOpen = false;
     gCallState = CS_NONE;
     gBackupState = BS_NONE;
+    gStationHere = -1;
 
     ADD_RELATIONSHIP_GROUP("PATROL_SUSPECTS", &gSuspectGroup);
+    CreateStationBlips();
 
     WAIT(3000);
-    Notify("~b~Liberty City Patrol~s~ loaded. Hold D-pad Left to open the Police Radio.");
+    Notify("~b~Liberty City Patrol~s~ loaded. Go to a ~b~police station~s~ (badge on the map) to start your shift.");
 
     while (true)
     {
@@ -1051,19 +1650,20 @@ void main(void)
         gPrompt = 0;
         gActionPressed = !gMenuOpen && IS_DISABLED_CONTROL_JUST_PRESSED(0, KEY_ACTION);
 
+        UpdateStations();
         CheckRadioButton();
         if (gMenuOpen)
             UpdateMenu();
 
-        if (!gOnDuty)
-            continue;
+        if (gOnDuty)
+        {
+            /* keep the radio wheel from popping up while holding D-pad Left in a car */
+            DISABLE_CONTROL_ACTION(0, INPUT_VEH_RADIO_WHEEL, true);
 
-        /* keep the radio wheel from popping up while holding D-pad Left in a car */
-        DISABLE_CONTROL_ACTION(0, INPUT_VEH_RADIO_WHEEL, true);
-
-        DrawDutyHud();
-        UpdateCallouts();
-        UpdateBackup();
+            DrawDutyHud();
+            UpdateCallouts();
+            UpdateBackup();
+        }
 
         if (!gMenuOpen)
             DrawPrompt();

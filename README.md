@@ -1,7 +1,7 @@
 # Liberty City Patrol (GTA V PS3 edition)
 
 An LCPDFR / LSPDFR-style police mod for **GTA V on a CFW PS3** (game version 1.27).
-You play as an LSPD officer in Los Santos.
+You play as a police officer in Los Santos and Blaine County.
 
 > This is an original mod. It does not contain any LCPDFR or LSPDFR code.
 > The older GTA IV: Episodes from Liberty City version is saved on the `gta-iv-eflc` branch.
@@ -10,81 +10,91 @@ You play as an LSPD officer in Los Santos.
 
 ---
 
-## Controls
+## Starting a shift
 
-You only need **two buttons**:
+1. Find a **police station**: the **blue badges** on your map. There are 8: Mission Row, Vespucci, Rockford Hills, Vinewood, La Mesa, Davis, Sandy Shores and Paleto Bay.
+2. Walk into the **blue marker** at the front door.
+3. Press **D-pad Right** to open the **Locker Room** and pick your uniform:
+   - LSPD Officer (male / female)
+   - Sheriff Deputy (male / female)
+   - Highway Patrol (comes with a police bike)
+   - SWAT (comes with a carbine rifle and a riot van)
+   - Keep My Own Clothes
+4. You're **on duty**. A matching patrol car is parked outside.
+
+To **change uniform** or **go off duty**, step back into any station marker. You can also go off duty from the Police Radio.
+When you go off duty, you get back **your own clothes and every weapon you had** before your shift.
+
+## Controls
 
 | Button | What it does |
 |---|---|
 | **Hold D-pad Left** (½ second) | Opens the **Police Radio** menu |
-| **D-pad Right** | Does the action in the help box (top left), just like GTA V's own "Press → to ..." prompts |
+| **D-pad Right** | Does the action in the help box (top left), like GTA V's own "Press → to ..." prompts |
 
 ### Police Radio menu
-Move with **D-pad Up/Down**, press **X** to pick, press **Circle** (or hold Left again) to close.
-While the menu is open, the phone, weapon wheel and character switch are blocked so they don't get in the way.
-The menu only shows what makes sense right now:
+Move with **D-pad Up/Down**, press **X** to pick, press **Circle** to close.
+While a menu is open, the phone, weapon wheel and character switch are blocked.
 
-- **Go On Duty / Go Off Duty**: LSPD uniform, pistol, stun gun, nightstick, shotgun, armour, and a police Interceptor parked next to you. Police ignore you while you're on duty.
-- **Request Callout**: get a call right away instead of waiting
-- **Respond to Callout / End Current Callout**
-- **Call for Backup / Send Backup Away**: a police car with 2 officers drives to you with sirens on
-- **Get a Patrol Car**: parks a fresh police car near you
+- **Off duty:** GPS to Nearest Station
+- **On duty:** Request / Respond to / End Callout, Call for Backup / Send Backup Away, Get a Patrol Car, GPS to Nearest Station, Go Off Duty
 
-### The action button (D-pad Right)
-The GTA V help box tells you when you can use it:
-- *"Press → to respond to the callout."* when dispatch has a call for you
-- *"Press → to arrest the suspect."* when you're close to a suspect on foot. They put their hands up and get cuffed.
+## Callouts
+One comes in every ~45–100 seconds, or ask for one in the Police Radio. Follow the GPS route to the blip.
 
-### Callouts (one comes in every ~45–100 seconds, or ask for one in the menu)
-1. **Robbery suspect fleeing on foot.** Chase them and arrest them.
-2. **Armed suspect.** They may shoot at you or run. They're more likely to give up when hurt.
-3. **Stolen car / pursuit.** Chase the car. Your backup joins the chase. When the car stops, the driver jumps out and runs.
+| Callout | What happens |
+|---|---|
+| **Robbery suspect** | They run. Catch up and arrest them. |
+| **Armed suspect** | They may shoot at you or run. They give up more easily when hurt. |
+| **Stolen vehicle** | Car chase. Backup joins the pursuit. When the car stops, the driver runs. |
+| **Traffic stop** (yellow blip) | Drive up behind the car and press → to pull it over. Then walk to the driver's window and press → to talk. Usually you write a ticket, but sometimes the driver floors it or has a warrant. |
+| **Street fight** | Two people fighting. The other one runs off when you arrive, so deal with the aggressor. |
+| **Shots fired** | Three armed gang members. Take cover and call backup! The call ends when all three are dealt with. |
 
-The suspect shows as a **red blip** with a GPS route. Suspects don't always give up the first time you try to arrest them, so keep trying.
+To arrest someone, get within ~5 m on foot and press → when the prompt shows. They put their hands up and get cuffed. Suspects don't always give up the first time.
 
-You can change buttons and timings at the top of `src/patrol.c` (the `SETTINGS` part).
+## Settings (top of `src/patrol.c`)
+- `USE_BUTTON_ICONS`: set to `0` if the help box shows `~INPUT_CONTEXT~` as text instead of a button picture.
+- Button choices, callout timings, and the station marker positions (`StationPos`).
 
 ---
 
 ## Step 1: Build the mod (get `patrol.csc`)
 
-The mod is written in C and is turned into a GTA V PS3 script (`.csc`) by the **SC-CL** compiler.
-SC-CL has no ready-made download, so GitHub Actions builds it for you:
+Every push to this repo starts the **Build Liberty City Patrol** workflow in the **Actions** tab. It takes about 2 minutes (the compiler is cached).
+When it finishes, download **LibertyCityPatrol-GTAV-PS3** from the bottom of the run page. It contains `patrol.csc`.
 
-1. Every push to this repo starts the **Build Liberty City Patrol** workflow in the **Actions** tab.
-2. **The first run is slow (about 1–3 hours)** because it builds the compiler. After that it's saved (cached), and later builds take about a minute.
-3. When it finishes, download **LibertyCityPatrol-GTAV-PS3** from the bottom of the run page. It contains `patrol.csc`.
-
-It also gives you **SC-CL-compiler-windows**. Unzip that next to this README, rename the folder to
-`sccl-bin`, and from then on you can double-click **`build.bat`** to rebuild on your PC.
+To build on your PC instead: download **SC-CL-compiler-windows** from the same page, unzip it next to this README, rename the folder to `sccl-bin`, and double-click **`build.bat`**.
 
 ---
 
-## Step 2: Put it on the PS3
+## Step 2: Put it on the PS3 (Buzzard mod loader)
 
-GTA V on PS3 only runs custom scripts if you have:
-- a **modded EBOOT.BIN with a "script bypass"**, and
-- a **mod loader** (a script that lists and starts other scripts) inside `update.rpf`.
+Your Buzzard loader folder already has a ready `update.rpf` with the loader inside. So you only need to add one file:
 
-Most PS3 GTA V mod loader packs come with both. Follow that pack's own install steps first.
-
-Then add this mod:
-1. Copy `update.rpf` from your game's `USRDIR` folder to your PC (by FTP), and **back it up**.
-2. Open it in **Liberty V** (the RPF editor for GTA V on console).
+1. **Back up** the Buzzard `update.rpf`.
+2. Open it in **Liberty V** (`How to Use\How to restore the original HUD colors\LibertyV-r47\LibertyV.exe`).
 3. Go to `ps3 > patch > levels > gta5 > script > script.rpf`.
-4. Add `patrol.csc`. If your mod loader uses fixed slot names, rename it to the name the loader expects.
-5. Save, then copy `update.rpf` back to the PS3's `USRDIR`.
-6. Start story mode, open your mod loader and launch the script. You should see *"Liberty City Patrol loaded"*.
+4. **Import `patrol.csc`**. Keep the name exactly `patrol.csc`.
+5. Save, then FTP `update.rpf` to `/dev_hdd0/game/BLES01807/USRDIR` (use your game's ID if it's different).
+
+### Starting it in game
+1. Load **story mode** and press **L3 + R3** to open the Buzzard loader.
+2. Choose **Add Custom Script**, type **`patrol`**, and confirm.
+3. On the new `patrol` entry, set the number (stack size) to **2** (= 1024). If the game freezes when the mod starts, use **5** (= 2024) instead.
+4. Press **X** to start it. You should see *"Liberty City Patrol loaded"*.
+
+The loader forgets custom scripts after a restart, so you'll need to add `patrol` again each time.
+`loader/ModLoader.csa` in this repo has a permanent **"Liberty City Patrol"** entry added to the loader's MAINS menu. It only takes effect once it's assembled into a new `ModLoader.csc`, which needs the loader author's assembler tool (not included in the Buzzard folder).
 
 ---
 
 ## Known limits / things to test
-- This **hasn't been tested on a real PS3 yet**. The code compiles cleanly with SC-CL's GTA V PS3 settings, but a few game function values are best guesses (see below).
-- With the uniform turned on, going on duty swaps your character to an LSPD officer. You **lose the weapons you were carrying**, and going off duty puts your character back in **default clothes**. Set `USE_COP_UNIFORM` to `0` to keep your own character.
+- Not tested on a real PS3 yet. It compiles with SC-CL, but some values are best guesses: the exact station marker positions, the backup car's driving values, and whether the button icon shows.
 - Go **off duty before starting a story mission**.
 
 ## If something goes wrong
-- **Game freezes when going on duty:** set `USE_COP_UNIFORM 0` and rebuild.
-- **The help box shows `~INPUT_CONTEXT~` as text instead of a button icon:** tell me and I'll swap it for plain words.
-- **Backup car doesn't drive to you:** the `TASK_VEHICLE_DRIVE_TO_COORD` values in `BackupDriveToPlayer()` may need changing.
+- **The help box shows `~INPUT_CONTEXT~` as text:** set `USE_BUTTON_ICONS 0` and rebuild.
+- **A station marker is inside a wall or floating:** adjust its numbers in `StationPos()`.
+- **Game freezes when the mod starts:** use a bigger stack size in the loader (try 5).
 - **Build fails in Actions:** open the failed step's log and send me the error.
